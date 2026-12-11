@@ -1604,7 +1604,7 @@ function App() {
                 <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
               </svg>
               Tasques
-              <span style={{fontSize:9,color:'var(--text3)',fontWeight:400,marginLeft:2}}>v4.9</span>
+              <span style={{fontSize:9,color:'var(--text3)',fontWeight:400,marginLeft:2}}>v4.10</span>
               <span className={`sync-dot ${syncing?'syncing':''}`} title={syncing?'Sincronitzant...':'Sincronitzat'}/>
             </span>
             <button className="btn btn-ghost btn-icon" style={{color:'var(--text2)',padding:5}} onClick={()=>setDarkMode(d=>!d)}>
@@ -3344,20 +3344,29 @@ function NewTaskModal({lists,defaultFields,defaultList,contacts,onSave,onClose,p
   const ref = useRef(null);
   useEffect(()=>ref.current?.focus(),[]);
   const set = (k,v) => setForm(f=>({...f,[k]:v}));
-  // L'hora de fi segueix l'hora d'inici (+1h) mentre l'usuari no l'hagi canviat a mà.
-  // Si passa de mitjanit i la data de fi és la d'inici, la data de fi avança un dia.
-  const endTouched = useRef(false);
-  const setStartTime = v => setForm(f=>{
-    if (endTouched.current || !/^\d{2}:\d{2}$/.test(v)) return {...f,startTime:v};
-    const [h,m] = v.split(':').map(Number);
-    const endTime = `${String((h+1)%24).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
-    let endDate = f.endDate;
-    if (h===23 && f.startDate && f.endDate===f.startDate) {
-      const d = new Date(`${f.startDate}T12:00:00`); d.setDate(d.getDate()+1);
-      endDate = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  // La fi segueix l'inici mentre l'usuari no l'hagi canviat a mà: l'hora de fi = inici + 1h i la
+  // data de fi = data d'inici (un dia més si l'hora de fi automàtica passa de mitjanit).
+  const endTimeTouched = useRef(false);
+  const endDateTouched = useRef(false);
+  const syncEnd = f => {
+    const out = {...f};
+    const valid = /^\d{2}:\d{2}$/.test(f.startTime||'');
+    let wrap = false;
+    if (!endTimeTouched.current && valid) {
+      const [h,m] = f.startTime.split(':').map(Number);
+      out.endTime = `${String((h+1)%24).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
+      wrap = h===23;
     }
-    return {...f,startTime:v,endTime,endDate};
-  });
+    if (!endDateTouched.current && f.startDate) {
+      if (wrap) {
+        const d = new Date(`${f.startDate}T12:00:00`); d.setDate(d.getDate()+1);
+        out.endDate = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+      } else out.endDate = f.startDate;
+    }
+    return out;
+  };
+  const setStart = (k,v) => setForm(f=>syncEnd({...f,[k]:v}));
+  const setEnd = (k,v) => { (k==='endTime'?endTimeTouched:endDateTouched).current = true; set(k,v); };
   const setContact = contactId => {
     const c = (contacts||[]).find(x=>x.id===contactId);
     setForm(f=>({...f,contactId:c?.id||'',contactName:c?.name||'',contactPhone:c?(c.phone1||c.phone2||''):''}));
@@ -3412,21 +3421,21 @@ function NewTaskModal({lists,defaultFields,defaultList,contacts,onSave,onClose,p
         <div className="input-row">
           <div style={{flex:1}}>
             <label style={{fontSize:10,color:'var(--text3)',display:'block',marginBottom:3}}>Inici</label>
-            <input type="date" className="input" value={form.startDate} onChange={e=>set('startDate',e.target.value)}/>
+            <input type="date" className="input" value={form.startDate} onChange={e=>setStart('startDate',e.target.value)}/>
           </div>
           <div style={{flex:1}}>
             <label style={{fontSize:10,color:'var(--text3)',display:'block',marginBottom:3}}>Hora inici</label>
-            <input type="time" className="input" value={form.startTime} onChange={e=>setStartTime(e.target.value)}/>
+            <input type="time" className="input" value={form.startTime} onChange={e=>setStart('startTime',e.target.value)}/>
           </div>
         </div>
         <div className="input-row">
           <div style={{flex:1}}>
             <label style={{fontSize:10,color:'var(--text3)',display:'block',marginBottom:3}}>{form.recurrence!=='none'?'Primera ocurrència':'Fi'}</label>
-            <input type="date" className="input" value={form.endDate} onChange={e=>set('endDate',e.target.value)}/>
+            <input type="date" className="input" value={form.endDate} onChange={e=>setEnd('endDate',e.target.value)}/>
           </div>
           <div style={{flex:1}}>
             <label style={{fontSize:10,color:'var(--text3)',display:'block',marginBottom:3}}>Hora fi</label>
-            <input type="time" className="input" value={form.endTime} onChange={e=>{endTouched.current=true;set('endTime',e.target.value);}}/>
+            <input type="time" className="input" value={form.endTime} onChange={e=>setEnd('endTime',e.target.value)}/>
           </div>
         </div>
         <div className="input-row">
