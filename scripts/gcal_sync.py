@@ -27,7 +27,9 @@ Estat: col.leccio `gcalSync/{taskId}` = {taskId, events: {tag: {id, hash, update
 i `gcalSyncMeta/pull` = {calendarId: ISO de l'ultima lectura}.
 Nomes les escriu aquest script (Admin SDK); el client no les llegeix.
 
-Igual que feia l'app: les tasques de series recurrents (amb `seriesId`) NO es publiquen.
+Series recurrents (`seriesId`, un document per ocurrencia): nomes es publiquen les ocurrencies
+dels propers SERIES_WINDOW_DAYS dies (finestra mobil: cada dia n'entren de noves). Les que ja
+s'han publicat i passen a ser del passat es conserven al calendari.
 
 Opcions: --dry-run (no escriu ni a Calendar ni a Firestore).
 """
@@ -42,6 +44,13 @@ API = "https://www.googleapis.com/calendar/v3/calendars"
 TZ = ZoneInfo("Europe/Madrid")
 FIRST_PULL_DAYS = 7          # primera lectura: canvis dels ultims 7 dies
 PULL_MARGIN = timedelta(minutes=5)
+SERIES_WINDOW_DAYS = 60     # series recurrents: ocurrencies dels propers 2 mesos
+MAX_CREATES_PER_RUN = 150   # la resta, a la seguent execucio (evita limits de l'API)
+_TODAY = None                # data d'avui (Europe/Madrid); la fixa run()
+
+
+def today():
+    return _TODAY or datetime.now(TZ).date().isoformat()
 
 # Ha de coincidir amb GCAL_SYNC_RULES / FAMILY_CALENDAR_ID / COTXE_CALENDAR_ID d'index.html
 FAMILY_CALENDAR_ID = "family01692891853073540554@group.calendar.google.com"
@@ -50,14 +59,19 @@ GCAL_SYNC_RULES = [
     {"tag": "familiar", "calendarId": FAMILY_CALENDAR_ID},
     {"tag": "cotxe", "calendarId": COTXE_CALENDAR_ID},
 ]
+GCAL_SYNC_TAGS = [r["tag"] for r in GCAL_SYNC_RULES]
 
 
 # ─── Logica pura (replica de taskToGcalEvent d'index.html) ────────────────────
 def task_to_event(task):
     body = {"summary": task.get("title") or "(sense títol)",
             "description": task.get("description") or ""}
-    sd = task.get("startDate") or task.get("endDate")
-    ed = task.get("endDate") or task.get("startDate")
+    if task.get("seriesId"):
+        # Ocurrencia d'una serie: la data es endDate (startDate es l'inici de la serie)
+        sd = ed = task.get("endDate")
+    else:
+        sd = task.get("startDate") or task.get("endDate")
+        ed = task.get("endDate") or task.get("startDate")
     st0, et0 = task.get("startTime"), task.get("endTime")
     if st0 or et0:
         st = st0 or et0
@@ -76,14 +90,27 @@ def event_hash(body):
     return hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def wanted_tags(task):
-    """Etiquetes de GCAL_SYNC_RULES que la tasca hauria de tenir publicades ara."""
-    if not task or task.get("seriesId"):
-        return set()
-    if not (task.get("startDate") or task.get("endDate")):
+def wanted_tags(task, published=()):
+    """Etiquetes de GCAL_SYNC_RULES que la tasca hauria de tenir publicades ara.
+    published: etiquetes que ja te publicades (per conservar les ocurrencies passades)."""
+    if not task:
         return set()
     tags = task.get("tags") or []
-    return {r["tag"] for r in GCAL_SYNC_RULES if r["tag"] in tags}
+    want = {r["tag"] for r in GCAL_SYNC_RULES if r["tag"] in tags}
+    if task.get("seriesId"):
+        d = task.get("endDate")
+        if not d:
+            return set()
+        t = today()
+        limit = (date.fromisoformat(t) + timedelta(days=SERIES_WINDOW_DAYS)).isoformat()
+        if d > limit:
+            return set()
+        if d < t:
+            return want & set(published)
+        return want
+    if not (task.get("startDate") or task.get("endDate")):
+        return set()
+    return want
 
 
 def plan_task(task, state_events):
@@ -91,7 +118,7 @@ def plan_task(task, state_events):
     task: dict o None (esborrada). state_events: {tag: {id, hash}} ja publicats.
     Accions: ('upsert', tag, eventId|None, body, hash) / ('delete', tag, eventId)."""
     actions = []
-    want = wanted_tags(task)
+    want = wanted_tags(task, published=[k for k, v in state_events.items() if v and v.get("id")])
     body = task_to_event(task) if want else None
     h = event_hash(body) if body else None
     for rule in GCAL_SYNC_RULES:
@@ -152,7 +179,9 @@ def event_to_patch(ev, task):
     else:
         return {k: v for k, v in new.items() if (task.get(k) or "") != (v or "")}
     new["endDate"] = ed
-    if task.get("startDate") or sd != ed:
+    if task.get("seriesId"):
+        pass                                  # serie: nomes es mou la data de l'ocurrencia
+    elif task.get("startDate") or sd != ed:
         new["startDate"] = sd
     return {k: v for k, v in new.items() if (task.get(k) or "") != (v or "")}
 
@@ -172,7 +201,7 @@ def task_wins(task, state_entry, ev):
     """Conflicte: la tasca ha canviat des de l'ultima sincronitzacio i es mes recent."""
     if not task or not state_entry.get("hash"):
         return False
-    want = wanted_tags(task)
+    want = wanted_tags(task, published=GCAL_SYNC_TAGS)
     if not want or event_hash(task_to_event(task)) == state_entry["hash"]:
         return False
     tu, eu = _ts(task.get("updatedAt")), _ts(ev.get("updated"))
@@ -305,7 +334,7 @@ def pull_from_google(db, cal, tasks, state, dirty, now):
                 task.update(patch)
                 if not DRY_RUN:
                     db.collection("tasks").document(tid).update(patch)
-            new_hash = event_hash(task_to_event(task)) if wanted_tags(task) else entry.get("hash")
+            new_hash = event_hash(task_to_event(task)) if wanted_tags(task, published=[tag]) else entry.get("hash")
             state[tid][tag] = {"id": ev["id"], "hash": new_hash, "updated": ev.get("updated")}
             dirty.add(tid)
     if not DRY_RUN and new_meta != meta:
@@ -315,7 +344,9 @@ def pull_from_google(db, cal, tasks, state, dirty, now):
 
 def run(db, cal, server_timestamp=None, delete_field=None, now=None):
     """Sincronitza en tots dos sentits. Retorna el nombre d'errors."""
+    global _TODAY
     now = now or datetime.now(timezone.utc)
+    _TODAY = now.astimezone(TZ).date().isoformat()
     from_tag = {r["tag"]: r["calendarId"] for r in GCAL_SYNC_RULES}
 
     # 1) Tasques amb alguna etiqueta sincronitzable
@@ -342,6 +373,7 @@ def run(db, cal, server_timestamp=None, delete_field=None, now=None):
     errors = 0
     changes = 0
     dirty = set()
+    creates = deferred = 0
     errors += pull_from_google(db, cal, tasks, state, dirty, now)
     if dirty:
         changes += len(dirty)
@@ -358,6 +390,11 @@ def run(db, cal, server_timestamp=None, delete_field=None, now=None):
             try:
                 if a[0] == "upsert":
                     _, _, eid, body, h = a
+                    if not eid:
+                        if creates >= MAX_CREATES_PER_RUN:
+                            deferred += 1
+                            continue
+                        creates += 1
                     print(f"  {'Actualitza' if eid else 'Crea'} [{tag}] {title} ({tid})")
                     new_id, upd = eid or "dry-run", None
                     if not DRY_RUN:
@@ -390,6 +427,8 @@ def run(db, cal, server_timestamp=None, delete_field=None, now=None):
         if task is not None and task.get("gcalSyncEventIds") and delete_field is not None:
             db.collection("tasks").document(tid).update({"gcalSyncEventIds": delete_field})
 
+    if deferred:
+        print(f"  {deferred} esdeveniments nous queden per a la seguent execucio (limit {MAX_CREATES_PER_RUN}).")
     print(f"Google Calendar: {changes} canvis, {errors} errors{' (dry-run)' if DRY_RUN else ''}.")
     return errors
 

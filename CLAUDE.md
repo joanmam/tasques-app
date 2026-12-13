@@ -16,7 +16,7 @@ App personal de gestió de tasques (PWA) amb llistes compartides, vistes Llista 
 - **No hi ha pas de build.** Es publica l'arrel del repo tal qual.
 - `src/`, `vite.config.js`, `package.json`, `eslint.config.js`, `public/` són restes de la plantilla Vite inicial: **no s'utilitzen**. No els editis pensant que afecten l'app.
 - PWA: `manifest.json`, `sw.js` (network-first, cau `tasques-cache-v2`), `icon-192/512/maskable.png`.
-- Versió visible a la barra lateral (`v4.12` ara, ~línia 1607 d'`index.html`): **puja-la a mà a cada canvi** perquè en Joan sàpiga quina versió té el mòbil.
+- Versió visible a la barra lateral (`v4.13` ara, ~línia 1607 d'`index.html`): **puja-la a mà a cada canvi** perquè en Joan sàpiga quina versió té el mòbil.
 
 ### Components principals d'`index.html`
 `LoginScreen`, `App` (estat global, ~l.853), `TaskItem`, `DetailPanel`, `NewTaskModal`, `ListSettingsModal`, `CalendarView`, `MatrixView`, `GanttView` (~l.3969), `SeguimentView`, `SubtasksView`, `ContactPicker`, `AssignSection`, `WatcherSection`.
@@ -47,7 +47,7 @@ Camps de tasca rellevants: `startDate`/`startTime`, `endDate`/`endTime`, `remind
 ### Google Calendar
 - **Exportació** (tasques amb etiqueta `familiar` / `cotxe` → calendaris Familiar / Cotxe): la fa **només el servidor**, `scripts/gcal_sync.py` a cada execució de `reminders.yml`, amb el compte de servei de Firebase (no caduca). Els calendaris han d'estar compartits amb el `client_email` del compte de servei ("Fer canvis als esdeveniments") i la Calendar API activada al projecte `tasques-app`. Guia: `../google-calendar-compte-servei.md`.
 - **Sentit invers** (Google → Tasques, només esdeveniments creats per Tasques): canvis de títol/descripció/data/hora a Google actualitzen la tasca; si s'esborra l'esdeveniment, es treu l'etiqueta de la tasca. Conflictes: mana el més recent (`updatedAt` de la tasca, que l'app posa en editar o moure dates, contra `updated` de l'esdeveniment). Els esdeveniments creats directament a Google no s'importen.
-- Les sèries recurrents (`seriesId`) no es publiquen. Estat a `gcalSync/{taskId}` (`{tag: {id, hash, updated}}`) i `gcalSyncMeta/pull`; adopta el camp antic `gcalSyncEventIds` que escrivia el navegador.
+- Sèries recurrents (`seriesId`, un document per ocurrència, la data és `endDate`): només es publiquen les ocurrències dels propers 60 dies (`SERIES_WINDOW_DAYS`, finestra mòbil); les passades ja publicades es conserven. Màxim `MAX_CREATES_PER_RUN` esdeveniments nous per execució. Estat a `gcalSync/{taskId}` (`{tag: {id, hash, updated}}`) i `gcalSyncMeta/pull`; adopta el camp antic `gcalSyncEventIds` que escrivia el navegador.
 - El botó "Connectar Google Calendar" del navegador (token d'1 h, GIS) ara només serveix per **veure** esdeveniments a la vista Calendari.
 - Les regles etiqueta→calendari són a `GCAL_SYNC_RULES` de `gcal_sync.py`; els IDs de calendari també són a `index.html`.
 
