@@ -1166,7 +1166,7 @@ function App() {
     // 'comments' es gestiona a part (arrayUnion) per no sobreescriure missatges d'altres.
     const {id,comments,...data} = updated;
     setSyncing(true);
-    await db.collection('tasks').doc(id).update(data);
+    await db.collection('tasks').doc(id).update({...data, updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
     setSyncing(false); setSelectedTask(updated);
   };
   const deleteTask = async id => {
@@ -1249,12 +1249,13 @@ function App() {
       dt.setHours(dt.getHours()+1);
       await db.collection('tasks').doc(task.id).update({
         endDate: ymd(dt),
-        endTime: dt.toTimeString().slice(0,5)
+        endTime: dt.toTimeString().slice(0,5),
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
       });
     } else {
       const dt = new Date(base+'T12:00');
       dt.setDate(dt.getDate()+1);
-      await db.collection('tasks').doc(task.id).update({endDate:ymd(dt)});
+      await db.collection('tasks').doc(task.id).update({endDate:ymd(dt), updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
     }
   };
   // Mou una tasca a una data concreta (arrossegant-la al calendari) sense canviar l'hora.
@@ -1270,6 +1271,7 @@ function App() {
     const upd = {};
     if (task.endDate)   upd.endDate   = shift(task.endDate);
     if (task.startDate) upd.startDate = shift(task.startDate);
+    upd.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
     await db.collection('tasks').doc(task.id).update(upd);
   };
   // Actualitza directament les dates d'inici/fi d'una tasca (des del Gantt, arrossegant la barra).
@@ -1278,6 +1280,7 @@ function App() {
     if (patch.startDate!==undefined) upd.startDate = patch.startDate;
     if (patch.endDate!==undefined)   upd.endDate   = patch.endDate;
     if (!Object.keys(upd).length) return;
+    upd.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
     await db.collection('tasks').doc(taskId).update(upd);
   };
   // Actualitza les dates (inici/fi) d'una subtasca concreta (des del Gantt, arrossegant la barra).
@@ -1533,7 +1536,7 @@ function App() {
                 <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
               </svg>
               Tasques
-              <span style={{fontSize:9,color:'var(--text3)',fontWeight:400,marginLeft:2}}>v4.11</span>
+              <span style={{fontSize:9,color:'var(--text3)',fontWeight:400,marginLeft:2}}>v4.12</span>
               <span className={`sync-dot ${syncing?'syncing':''}`} title={syncing?'Sincronitzant...':'Sincronitzat'}/>
             </span>
             <button className="btn btn-ghost btn-icon" style={{color:'var(--text2)',padding:5}} onClick={()=>setDarkMode(d=>!d)}>
