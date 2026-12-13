@@ -50,8 +50,8 @@
       --sidebar:#0a1a18;--card:#102825;--card-hover:#173832;--border:#1b433c;
       --text:#e8fbf7;--text2:#8fc6ba;--text3:#5c9385;
     }
-    body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--text);height:100vh;overflow:hidden}
-    #root{height:100vh;display:flex}
+    body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(--text);height:100vh;height:100dvh;overflow:hidden}
+    #root{height:100vh;height:100dvh;display:flex}
     .login-screen{flex:1;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,var(--bg) 0%,var(--bg2) 100%)}
     .login-card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:48px 40px;text-align:center;width:380px;max-width:95vw;box-shadow:0 20px 60px rgba(15,184,166,.1);display:flex;flex-direction:column;align-items:center}
     .login-logo{font-size:40px;margin-bottom:8px}
@@ -65,7 +65,7 @@
     @keyframes spin{to{transform:rotate(360deg)}}
     .sidebar{width:240px;min-width:240px;background:var(--sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto}
     @media(max-width:768px){
-      .sidebar{position:fixed;left:0;top:0;height:100vh;z-index:200;transform:translateX(-100%);transition:transform .25s ease;box-shadow:4px 0 20px rgba(0,0,0,.18);min-width:240px}
+      .sidebar{position:fixed;left:0;top:0;height:100vh;height:100dvh;padding-bottom:env(safe-area-inset-bottom,0px);overscroll-behavior:contain;z-index:200;transform:translateX(-100%);transition:transform .25s ease;box-shadow:4px 0 20px rgba(0,0,0,.18);min-width:240px}
       .sidebar.open{transform:translateX(0)}
       .sidebar-backdrop.open{display:block!important}
       .hamburger{display:flex!important}
@@ -596,44 +596,11 @@ const fetchGcalEvents = async (token, calendarId, timeMinStr, timeMaxStr, cal) =
   const data = await res.json();
   return (data.items||[]).filter(ev=>ev.status!=='cancelled').flatMap(ev=>gcalEventToDays(ev, cal));
 };
-// ─── Publicacio de tasques amb determinades etiquetes a calendaris de Google ──
+// ─── Calendaris de Google coneguts (també a scripts/gcal_sync.py) ──
 const FAMILY_CALENDAR_ID = 'family01692891853073540554@group.calendar.google.com';
 const COTXE_CALENDAR_ID  = '791b13f27d24060543bff34e7a35da258414f5f4796c806c9e12544edf946a0a@group.calendar.google.com';
-// Cada regla: si la tasca te aquesta etiqueta, es publica/actualitza/esborra a aquest calendari.
-const GCAL_SYNC_RULES = [
-  {tag:'familiar', calendarId:FAMILY_CALENDAR_ID},
-  {tag:'cotxe',    calendarId:COTXE_CALENDAR_ID},
-];
-const taskToGcalEvent = task => {
-  const body = {summary: task.title||'(sense títol)', description: task.description||''};
-  const sd = task.startDate||task.endDate, ed = task.endDate||task.startDate;
-  if (task.startTime || task.endTime) {
-    const st = task.startTime||task.endTime, et = task.endTime||task.startTime;
-    body.start = {dateTime:`${sd}T${st}:00`, timeZone:'Europe/Madrid'};
-    body.end   = {dateTime:`${ed}T${et}:00`, timeZone:'Europe/Madrid'};
-  } else {
-    // Tot el dia: Google Calendar exigeix que "end.date" sigui l'endemà del darrer dia.
-    const endPlus = new Date(`${ed}T12:00`); endPlus.setDate(endPlus.getDate()+1);
-    body.start = {date: sd};
-    body.end   = {date: ymd(endPlus)};
-  }
-  return body;
-};
-const upsertGcalEvent = async (token, calendarId, eventId, body) => {
-  const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events${eventId?'/'+eventId:''}`;
-  const res = await fetch(url, {
-    method: eventId?'PATCH':'POST',
-    headers: {Authorization:`Bearer ${token}`, 'Content-Type':'application/json'},
-    body: JSON.stringify(body)
-  });
-  if (!res.ok) throw new Error('gcal-upsert-failed-'+res.status);
-  return res.json();
-};
-const deleteGcalEvent = async (token, calendarId, eventId) => {
-  const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${eventId}`,
-    {method:'DELETE', headers:{Authorization:`Bearer ${token}`}});
-  if (!res.ok && res.status!==410 && res.status!==404) throw new Error('gcal-delete-failed-'+res.status);
-};
+// Les tasques amb etiqueta "familiar" o "cotxe" les publica el servidor (scripts/gcal_sync.py,
+// cada ~10 min amb el compte de servei): no cal tenir Google Calendar connectat al navegador.
 const dateCategory = t => {
   if (!t.endDate) return 'nodate';
   if (t.endDate < today) return 'overdue';
@@ -1151,33 +1118,6 @@ function App() {
     rec.start();
   };
 
-  // Crea/actualitza/esborra l'event a cada calendari de Google segons GCAL_SYNC_RULES
-  // (una tasca amb l'etiqueta corresponent es publica al calendari d'aquella regla).
-  // Nomes fa res si Google Calendar esta connectat. prevEventIds: {tag: eventId, ...}
-  const syncTaggedCalendars = async (taskId, taskData, prevEventIds) => {
-    if (!gcalToken) return;
-    const tags = taskData.tags||[];
-    const prev = prevEventIds||{};
-    const patch = {};
-    for (const rule of GCAL_SYNC_RULES) {
-      const hasTag = tags.includes(rule.tag);
-      const prevId = prev[rule.tag]||null;
-      try {
-        if (hasTag && (taskData.startDate||taskData.endDate)) {
-          const body = taskToGcalEvent(taskData);
-          const ev = await upsertGcalEvent(gcalToken, rule.calendarId, prevId, body);
-          if (ev.id !== prevId) patch[`gcalSyncEventIds.${rule.tag}`] = ev.id;
-        } else if (!hasTag && prevId) {
-          await deleteGcalEvent(gcalToken, rule.calendarId, prevId);
-          patch[`gcalSyncEventIds.${rule.tag}`] = firebase.firestore.FieldValue.delete();
-        }
-      } catch (e) {
-        console.error(`Sync calendari (${rule.tag}):`, e);
-        showToast(`⚠ No s'ha pogut sincronitzar amb el calendari "${rule.tag}"`);
-      }
-    }
-    if (Object.keys(patch).length) await db.collection('tasks').doc(taskId).update(patch);
-  };
   const addTask = async data => {
     setSyncing(true);
     data = applyAuditGdpTemplate(data, lists);
@@ -1215,11 +1155,10 @@ function App() {
       });
       await batch.commit();
       showToast(`✓ Sèrie creada: ${dates.length} ocurrències`);
-      // Nota: les series recurrents no es publiquen al calendari familiar (evita crear-hi moltes ocurrències).
+      // Nota: les series recurrents no es publiquen a Google Calendar (evita crear-hi moltes ocurrències; ho fa scripts/gcal_sync.py).
     } else {
       const fullData = {...data,ownerId:user.uid,ownerEmail:user.email,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
       const ref = await db.collection('tasks').add(fullData);
-      syncTaggedCalendars(ref.id, data, null);
     }
     setSyncing(false); setShowModal(false);
   };
@@ -1228,19 +1167,9 @@ function App() {
     const {id,comments,...data} = updated;
     setSyncing(true);
     await db.collection('tasks').doc(id).update(data);
-    syncTaggedCalendars(id, data, data.gcalSyncEventIds||{});
     setSyncing(false); setSelectedTask(updated);
   };
   const deleteTask = async id => {
-    const task = tasks.find(t=>t.id===id);
-    if (task?.gcalSyncEventIds && gcalToken) {
-      for (const rule of GCAL_SYNC_RULES) {
-        const evId = task.gcalSyncEventIds[rule.tag];
-        if (!evId) continue;
-        try { await deleteGcalEvent(gcalToken, rule.calendarId, evId); }
-        catch(e) { console.error(`Sync calendari (${rule.tag}, esborrat):`, e); }
-      }
-    }
     await db.collection('tasks').doc(id).delete();
     if (selectedTask?.id===id) setSelectedTask(null);
   };
@@ -1594,7 +1523,7 @@ function App() {
 
   return (
     <>
-      <div style={{display:'flex',height:'100vh',overflow:'hidden',width:'100%'}}>
+      <div style={{display:'flex',height:'100%',overflow:'hidden',width:'100%'}}>
         <>
         <div className={`sidebar-backdrop${sidebarOpen?' open':''}`} onClick={()=>setSidebarOpen(false)}/>
         <aside className={`sidebar${sidebarOpen?' open':''}`}>
@@ -1604,7 +1533,7 @@ function App() {
                 <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
               </svg>
               Tasques
-              <span style={{fontSize:9,color:'var(--text3)',fontWeight:400,marginLeft:2}}>v4.10</span>
+              <span style={{fontSize:9,color:'var(--text3)',fontWeight:400,marginLeft:2}}>v4.11</span>
               <span className={`sync-dot ${syncing?'syncing':''}`} title={syncing?'Sincronitzant...':'Sincronitzat'}/>
             </span>
             <button className="btn btn-ghost btn-icon" style={{color:'var(--text2)',padding:5}} onClick={()=>setDarkMode(d=>!d)}>

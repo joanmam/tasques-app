@@ -16,14 +16,14 @@ App personal de gestió de tasques (PWA) amb llistes compartides, vistes Llista 
 - **No hi ha pas de build.** Es publica l'arrel del repo tal qual.
 - `src/`, `vite.config.js`, `package.json`, `eslint.config.js`, `public/` són restes de la plantilla Vite inicial: **no s'utilitzen**. No els editis pensant que afecten l'app.
 - PWA: `manifest.json`, `sw.js` (network-first, cau `tasques-cache-v2`), `icon-192/512/maskable.png`.
-- Versió visible a la barra lateral (`v4.8` ara, ~línia 1607 d'`index.html`): **puja-la a mà a cada canvi** perquè en Joan sàpiga quina versió té el mòbil.
+- Versió visible a la barra lateral (`v4.11` ara, ~línia 1607 d'`index.html`): **puja-la a mà a cada canvi** perquè en Joan sàpiga quina versió té el mòbil.
 
 ### Components principals d'`index.html`
 `LoginScreen`, `App` (estat global, ~l.853), `TaskItem`, `DetailPanel`, `NewTaskModal`, `ListSettingsModal`, `CalendarView`, `MatrixView`, `GanttView` (~l.3969), `SeguimentView`, `SubtasksView`, `ContactPicker`, `AssignSection`, `WatcherSection`.
 Helpers de recurrència: `RECURRENCE_OPTIONS`, `RECURRENCE_INTERVAL_TYPES`, `nextOccurrence(dateStr, recurrence, interval)`, `recurrenceLabel(task)`.
 
 ### Firestore (col·leccions)
-`tasks`, `lists` (amb `ownerId`, `sharedWith`), `users`, `userSettings`, `completionLogs`, `contacts` (privats per `ownerId`, només escriu l'Admin SDK), `pushLog` (dedup de recordatoris), `pushSubscriptions` (llegat), `digestRequests`, `syncRequests`.
+`tasks`, `lists` (amb `ownerId`, `sharedWith`), `users`, `userSettings`, `completionLogs`, `contacts` (privats per `ownerId`, només escriu l'Admin SDK), `pushLog` (dedup de recordatoris), `pushSubscriptions` (llegat), `digestRequests`, `syncRequests`, `gcalSync` (estat de l'exportació a Google Calendar, només Admin SDK).
 Regles vigents: `../firestore-rules-v8.txt` (fora del repo; es copien a mà a la consola de Firebase).
 
 Camps de tasca rellevants: `startDate`/`startTime`, `endDate`/`endTime`, `reminderMinutes`, `recurrence`, `recurrenceInterval` (per defecte 1), `assigneeId`, `watchers`, `url`, subtasques.
@@ -32,7 +32,7 @@ Camps de tasca rellevants: `startDate`/`startTime`, `endDate`/`endTime`, `remind
 
 | Workflow | Script | Quan |
 |---|---|---|
-| `reminders.yml` | `send_reminders.py` (+ `daily_digest.py --process-requests`, `notion_contacts_weekly_sync.py --if-requested`) | cada ~10 min, disparat per **cron-job.org** via `workflow_dispatch`; el `schedule:` és només backup |
+| `reminders.yml` | `send_reminders.py` (+ `daily_digest.py --process-requests`, `notion_contacts_weekly_sync.py --if-requested`, `gcal_sync.py`) | cada ~10 min, disparat per **cron-job.org** via `workflow_dispatch`; el `schedule:` és només backup |
 | `daily-digest.yml` | `daily_digest.py` | 6:00 Europe/Madrid via cron-job.org (input `only_email` per proves) |
 | `notion-contacts-sync.yml` | `notion_contacts_weekly_sync.py` | dilluns |
 | `backfill-recurring-once.yml`, `import-notion-once.yml` | scripts d'un sol ús | manual |
@@ -43,6 +43,12 @@ Camps de tasca rellevants: `startDate`/`startTime`, `endDate`/`endTime`, `remind
 - Routing: llista no compartida → propietari; llista compartida → propietari + `sharedWith`.
 - Secrets: `FIREBASE_SERVICE_ACCOUNT`, `GMAIL_APP_PASSWORD` (`VAPID_JSON` llegat).
 - ⚠️ El PAT de GitHub que fa servir cron-job.org **caduca el 30/12/2026**. Guies: `../recordatoris-cron-extern.md`, `../resum-diari-cron-extern.md`.
+
+### Google Calendar
+- **Exportació** (tasques amb etiqueta `familiar` / `cotxe` → calendaris Familiar / Cotxe): la fa **només el servidor**, `scripts/gcal_sync.py` a cada execució de `reminders.yml`, amb el compte de servei de Firebase (no caduca). Els calendaris han d'estar compartits amb el `client_email` del compte de servei ("Fer canvis als esdeveniments") i la Calendar API activada al projecte `tasques-app`. Guia: `../google-calendar-compte-servei.md`.
+- Les sèries recurrents (`seriesId`) no es publiquen. Estat a `gcalSync/{taskId}`; adopta el camp antic `gcalSyncEventIds` que escrivia el navegador.
+- El botó "Connectar Google Calendar" del navegador (token d'1 h, GIS) ara només serveix per **veure** esdeveniments a la vista Calendari.
+- Les regles etiqueta→calendari són a `GCAL_SYNC_RULES` de `gcal_sync.py`; els IDs de calendari també són a `index.html`.
 
 ### Lògica duplicada JS ↔ Python
 Si canvies `nextOccurrence` o la finestra de dates (`inDateWindow`) a `index.html`, actualitza també la rèplica a `scripts/backfill_recurring_occurrences.py` / `scripts/daily_digest.py`. Han de donar exactament el mateix resultat.

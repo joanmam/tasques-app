@@ -30,3 +30,8 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
         run: python scripts/notion_contacts_weekly_sync.py --if-requested
+      - name: Exportar tasques amb etiqueta a Google Calendar
+        if: always()
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: python scripts/gcal_sync.py
